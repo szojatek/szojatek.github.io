@@ -257,6 +257,8 @@ function applyFreezes() {
   for (const k of gap) { const cur = logDay(k) || { sec: 0, ans: 0, ok: 0, ses: 0 }; LG[k] = { ...cur, fz: 1 }; }
   FZ.n -= gap.length; save("szf-fz", FZ); save("szf-log", LG); S.fzUsed = gap.length;
 }
+// when every current fact has been shown, the second fact is a fresh historical one instead of a repeat
+function seenAll(kind) { const list = (FACTS[kind] || []).filter(f => f && f.t), seen = new Set(FS[kind === "past" ? "p" : "n"] || []); return !list.length || list.every(f => seen.has(f.t)); }
 function pickFact(kind) {
   const list = (FACTS[kind] || []).filter(f => f && f.t); if (!list.length) return null;
   const k = kind === "past" ? "p" : "n", tk = kind === "past" ? "tp" : "tn";
@@ -270,7 +272,7 @@ function pickFact(kind) {
   return f;
 }
 function reward(block, first) {
-  const r = { block, first, past: block ? pickFact("past") : null, now: block ? pickFact("now") : null, badge: null };
+  const r = { block, first, past: block ? pickFact("past") : null, now: block ? (seenAll("now") && !seenAll("past") ? pickFact("past") : pickFact("now")) : null, badge: null };
   if (first) { r.streak = streak(); if (r.streak > 0 && r.streak % 10 === 0) { r.badge = r.streak; BD.push({ n: r.streak, d: today() }); save("szf-badges", BD); } }
   return r;
 }
@@ -294,7 +296,7 @@ function rewardModal() {
       r.badge ? h("div", { class: "mu sm" }, `${r.badge}-day streak. Not many people get this far!`) : null,
       r.first ? h("div", { class: "sm", style: "font-weight:700;color:var(--g)" }, `🔥 Today counts: ${r.streak}-day streak · +20 points`) : null,
       r.block ? h("div", { class: "mu sm" }, "Your reward: two football facts. Tap 🔊 to listen.") : h("div", { class: "mu sm" }, "10 minutes and 25 words today. Well done!")),
-    factCard("From the history books", r.past, "p", r.hu), factCard("Happening now", r.now, "n", r.hu),
+    factCard("From the history books", r.past, "p", r.hu), factCard(r.now && !(FACTS.now || []).includes(r.now) ? "From the history books" : "Happening now", r.now, "n", r.hu),
     r.block && !r.past && !r.now ? h("div", { class: "mu sm" }, "Football facts are coming in the next file.") : null,
     h("button", { class: "btn p", onclick: () => { S.reward = null; R(); } }, "Great, let's go on!")));
 }
