@@ -324,15 +324,28 @@ function streakCard() {
       h("button", { class: "btn", disabled: !canBuy, onclick: () => { if (balance() < FREEZE_COST || FZ.n >= FREEZE_MAX) return; FZ.n++; FZ.spent = (FZ.spent || 0) + FREEZE_COST; save("szf-fz", FZ); R(); } }, full ? "Megvan mind" : `Veszek (${FREEZE_COST} pont)`)),
     BD.length ? h("div", { class: "badges" }, Object.keys(groups).map(Number).sort((a, b) => a - b).map(n => { const [e, name] = badgeOf(n); return h("span", { class: "badge", title: `${n} napos sorozat` }, e + " " + name + (groups[n] > 1 ? " ×" + groups[n] : "")); })) : null);
 }
-function report() {
+// report and restore codes: deflate-compressed when the browser can ("Z" prefix), so they fit into a chat message
+const fh = t => { let x = 0x811c9dc5; for (let i = 0; i < (t || "").length; i++) { x ^= t.charCodeAt(i); x = Math.imul(x, 16777619); } return (x >>> 0).toString(36); };
+async function pack(o) {
+  const s = JSON.stringify(o);
+  if (typeof CompressionStream !== "undefined") { try { const u = new Uint8Array(await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer()); let b = ""; for (let i = 0; i < u.length; i += 8192) b += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return "Z" + btoa(b); } catch (_) {} }
+  return btoa(unescape(encodeURIComponent(s)));
+}
+async function unpack(c) {
+  c = (c || "").replace(/\s+/g, "");
+  if (c[0] === "Z") { const u = Uint8Array.from(atob(c.slice(1)), ch => ch.charCodeAt(0)); return JSON.parse(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text()); }
+  return JSON.parse(decodeURIComponent(escape(atob(c))));
+}
+async function report(mark) {
   const days = allDays().slice(-60); const log = {}; for (const d of days) log[d] = logDay(d);
   const p = W.filter(w => pr(w).l).map(w => { const x = pr(w), k = (P[K(w)] || {}).k; return [w.book, w.lesson, w.en, x.b, x.r, x.w, x.l, k === 1 || k === 0 ? k : null]; });
   const nw = OWN.map(o => [o.book, o.lesson, o.en, o.hu, o.c, o.topic || "", tchOf(o)]);
   // answers he accepted himself go to the notebook too, so the word list stays the same in both places
   const o = W.flatMap(w => [...((P[K(w)] || {}).alt || []).map(a => [w.book, w.lesson, w.en, "hu", a]), ...((P[K(w)] || {}).altEn || []).map(a => [w.book, w.lesson, w.en, "en", a])]);
-  save("szf-lastrep", Date.now());
-  const x = { bd: BD, fz: FZ, got: GOT };
-  const code = btoa(unescape(encodeURIComponent(JSON.stringify({ v: 1, at: Date.now(), log, p, n: nw, o, x }))));
+  if (mark) save("szf-lastrep", Date.now());
+  // facts go as short fingerprints: the parents' page has the texts
+  const x = { bd: BD, fz: FZ, got: GOT.map(g => ({ h: fh(g.t), k: g.k, team: g.team, d: g.d })) };
+  const code = await pack({ v: 1, at: Date.now(), log, p, n: nw, o, x });
   const last7 = days.filter(d => d > new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10)).map(d => log[d]);
   const sec = last7.reduce((a, x) => a + x.sec, 0), ans = last7.reduce((a, x) => a + x.ans, 0), ok = last7.reduce((a, x) => a + x.ok, 0);
   const hw = W.filter(hard).map(w => w.en);
@@ -343,10 +356,10 @@ function report() {
 const num0 = (v, max = 1e9) => { v = +v; return Number.isFinite(v) && v >= 0 ? Math.min(v, max) : 0; };
 const str0 = (v, max = 300) => typeof v === "string" ? v.slice(0, max) : "";
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-function restore(text) {
+async function restore(text) {
   const m = /SZF2:([A-Za-z0-9+\/=\s]+)/.exec(text || "");
   if (!m) return "Nem találom a kódot. Az egész üzenetet másold be, a „SZF2:” résszel együtt.";
-  let r; try { r = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/\s+/g, ""))))); } catch (_) { return "A kód sérült. Kérd el újra."; }
+  let r; try { r = await unpack(m[1]); } catch (_) { return "A kód sérült. Kérd el újra."; }
   if (!isObj(r)) return "A kód sérült. Kérd el újra.";
   const x = isObj(r.x) ? r.x : {};
   // work on copies; nothing is saved unless the whole code was read
@@ -468,6 +481,8 @@ function R0() {
     const vals = days.map(d => (logDay(d) || {}).sec || 0); const mx = Math.max(300, ...vals);
     const wk = days.slice(-7).map(logDay).filter(Boolean);
     const canShare = !!navigator.share;
+    // the report is made in advance, so the tap itself can open sharing (phones allow it only straight from a tap)
+    if (!S.repBusy && Date.now() - (S.repAt || 0) > 30000) { S.repBusy = true; report(false).then(t => { S.repPre = t; }, () => {}).finally(() => { S.repAt = Date.now(); S.repBusy = false; if (S.view === "log") R(); }); }
     app.append(h("div", { class: "card" },
       h("div", { class: "stat" },
         h("div", {}, h("b", { class: "tn" }, streak()), h("span", { class: "mu sm" }, "napos sorozat 🔥")),
@@ -479,15 +494,15 @@ function R0() {
       h("div", { class: "card" }, h("b", {}, "Jelentés küldése"),
         h("div", { class: "mu sm" }, "Küldd el a szüleidnek üzenetben. Így a saját szavaid is bekerülnek a közös szólistába, és a következő fájlban már ott lesznek."),
         h("div", { class: "row" },
-          canShare ? h("button", { class: "btn p", onclick: async () => { S.rep = report(); try { await navigator.share({ text: S.rep }); S.copied = "shared"; } catch (e) { S.copied = null; } R(); } }, "Küldés") : null,
-          h("button", { class: canShare ? "btn" : "btn p", onclick: async () => { S.rep = report(); R(); const t = document.getElementById("rep"); try { await navigator.clipboard.writeText(S.rep); S.copied = true; } catch (e) { if (t) t.select(); S.copied = false; } R(); } }, "Jelentés másolása")),
+          canShare ? h("button", { class: "btn p", disabled: !S.repPre, onclick: () => { const t = S.repPre; if (!t) return; save("szf-lastrep", Date.now()); S.rep = t; navigator.share({ text: t }).then(() => { S.copied = "shared"; R(); }, () => { S.copied = null; R(); }); } }, S.repPre ? "Küldés" : "Készül…") : null,
+          h("button", { class: canShare ? "btn" : "btn p", disabled: !S.repPre, onclick: () => { const t = S.repPre; if (!t) return; save("szf-lastrep", Date.now()); S.rep = t; const done = ok => { S.copied = ok; R(); if (!ok) { const el = document.getElementById("rep"); if (el) { el.focus(); el.select(); } } }; try { navigator.clipboard.writeText(t).then(() => done(true), () => done(false)); } catch (e) { done(false); } } }, "Jelentés másolása")),
         S.rep ? h("textarea", { class: "inp", id: "rep", rows: 5, readonly: true, onfocus: e => e.target.select() }, S.rep) : null,
         S.rep && S.copied !== null && S.copied !== undefined ? h("div", { class: "sm " + (S.copied ? "" : "mu") }, S.copied === "shared" ? "Ha elküldted, kész vagy." : S.copied ? "Kimásolva, most illeszd be egy üzenetbe." : "Jelöld ki a szöveget, és másold ki.") : null));
     app.append(h("div", { class: "card" }, h("b", {}, "📲 Új telefon? Haladás visszatöltése"),
       h("div", { class: "mu sm" }, "Kérd el a szüleidtől a visszaállító kódot, és másold be ide. Visszajön a haladásod, a pontjaid, a sorozatod és a jelvényeid."),
       h("textarea", { class: "inp", id: "rst", rows: 3, placeholder: "SZF2:…", oninput: e => S.rst = e.target.value }, S.rst || ""),
       S.rstMsg ? h("div", { class: "sm", style: "font-weight:600" }, S.rstMsg) : null,
-      h("div", {}, h("button", { class: "btn", onclick: () => { S.rstMsg = restore(S.rst); if (S.rstMsg.startsWith("Visszatöltve")) S.rst = ""; R(); } }, "Visszatöltés"))));
+      h("div", {}, h("button", { class: "btn", onclick: async () => { S.rstMsg = await restore(S.rst); if (S.rstMsg.startsWith("Visszatöltve")) S.rst = ""; R(); } }, "Visszatöltés"))));
     app.append(h("h2", {}, `⚽ My football facts (${GOT.length})`),
       GOT.length ? h("div", { class: "card" }, GOT.slice().reverse().map(g => { const f = ((FACTS[g.k] || []).find(x => x.t === g.t)) || g; return h("div", { class: "fact" }, h("div", { class: "row sm" }, h("span", { class: "mu grow" }, (g.k === "past" ? "History" : "Now") + " · " + g.d), sb(enOf(f)), chipT(g.team)), h("div", { class: "fen" }, enOf(f)), f.en ? h("details", {}, h("summary", { class: "mu sm" }, "Magyarul"), h("div", { class: "mu sm" }, f.t)) : null); }))
         : h("div", { class: "mu sm" }, "Minden 10 perc gyakorlás után két foci-tényt kapsz, ha aznap már megvan a 25 szó. Itt gyűlnek."));
