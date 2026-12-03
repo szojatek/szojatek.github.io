@@ -272,7 +272,9 @@ function pickFact(kind) {
   return f;
 }
 function reward(block, first) {
-  const r = { block, first, past: block ? pickFact("past") : null, now: block ? (seenAll("now") && !seenAll("past") ? pickFact("past") : pickFact("now")) : null, badge: null };
+  // one fact per 10 minutes, current news and history taking turns, so the fact bank lasts longer
+  const one = block ? (block % 2 === 0 && !seenAll("now") ? pickFact("now") : pickFact("past")) : null, isNow = !!one && (FACTS.now || []).includes(one);
+  const r = { block, first, past: isNow ? null : one, now: isNow ? one : null, badge: null };
   if (first) { r.streak = streak(); if (r.streak > 0 && r.streak % 10 === 0) { r.badge = r.streak; BD.push({ n: r.streak, d: today() }); save("szf-badges", BD); } }
   return r;
 }
@@ -295,7 +297,7 @@ function rewardModal() {
       h("h2", {}, r.badge ? `New badge: ${badgeOf(r.badge)[1]}!` : (r.block ? `${r.block * 10} minutes done!` : "Daily goal done!")),
       r.badge ? h("div", { class: "mu sm" }, `${r.badge}-day streak. Not many people get this far!`) : null,
       r.first ? h("div", { class: "sm", style: "font-weight:700;color:var(--g)" }, `🔥 Today counts: ${r.streak}-day streak · +20 points`) : null,
-      r.block ? h("div", { class: "mu sm" }, "Your reward: two football facts. Tap 🔊 to listen.") : h("div", { class: "mu sm" }, "10 minutes and 25 words today. Well done!")),
+      r.block ? h("div", { class: "mu sm" }, "Your reward: a football fact. Tap 🔊 to listen.") : h("div", { class: "mu sm" }, "10 minutes and 25 words today. Well done!")),
     factCard("From the history books", r.past, "p", r.hu), factCard(r.now && !(FACTS.now || []).includes(r.now) ? "From the history books" : "Happening now", r.now, "n", r.hu),
     r.block && !r.past && !r.now ? h("div", { class: "mu sm" }, "Football facts are coming in the next file.") : null,
     h("button", { class: "btn p", onclick: () => { S.reward = null; R(); } }, "Great, let's go on!")));
@@ -337,14 +339,16 @@ async function unpack(c) {
   return JSON.parse(decodeURIComponent(escape(atob(c))));
 }
 async function report(mark) {
-  const days = allDays().slice(-60); const log = {}; for (const d of days) log[d] = logDay(d);
-  const p = W.filter(w => pr(w).l).map(w => { const x = pr(w), k = (P[K(w)] || {}).k; return [w.book, w.lesson, w.en, x.b, x.r, x.w, x.l, k === 1 || k === 0 ? k : null]; });
+  // only what changed since the last sent report, with a week of overlap in case one got lost
+  const since = Math.max(0, load("szf-lastrep", 0) - 7 * 864e5), sinceD = since ? new Date(since).toISOString().slice(0, 10) : "";
+  const days = allDays().slice(-60); const log = {}; for (const d of days) if (d >= sinceD) log[d] = logDay(d);
+  const p = W.filter(w => (pr(w).l || 0) > since).map(w => { const x = pr(w), k = (P[K(w)] || {}).k; return [w.book, w.lesson, w.en, x.b, x.r, x.w, x.l, k === 1 || k === 0 ? k : null]; });
   const nw = OWN.map(o => [o.book, o.lesson, o.en, o.hu, o.c, o.topic || "", tchOf(o)]);
   // answers he accepted himself go to the notebook too, so the word list stays the same in both places
   const o = W.flatMap(w => [...((P[K(w)] || {}).alt || []).map(a => [w.book, w.lesson, w.en, "hu", a]), ...((P[K(w)] || {}).altEn || []).map(a => [w.book, w.lesson, w.en, "en", a])]);
   if (mark) save("szf-lastrep", Date.now());
   // facts go as short fingerprints: the parents' page has the texts
-  const x = { bd: BD, fz: FZ, got: GOT.map(g => ({ h: fh(g.t), k: g.k, team: g.team, d: g.d })) };
+  const x = { bd: BD, fz: FZ, got: GOT.filter(g => (g.d || "") >= sinceD).map(g => ({ h: fh(g.t), k: g.k, team: g.team, d: g.d })) };
   const code = await pack({ v: 1, at: Date.now(), log, p, n: nw, o, x });
   const last7 = days.filter(d => d > new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10)).map(d => log[d]);
   const sec = last7.reduce((a, x) => a + x.sec, 0), ans = last7.reduce((a, x) => a + x.ans, 0), ok = last7.reduce((a, x) => a + x.ok, 0);
@@ -505,7 +509,7 @@ function R0() {
       h("div", {}, h("button", { class: "btn", onclick: async () => { S.rstMsg = await restore(S.rst); if (S.rstMsg.startsWith("Visszatöltve")) S.rst = ""; R(); } }, "Visszatöltés"))));
     app.append(h("h2", {}, `⚽ My football facts (${GOT.length})`),
       GOT.length ? h("div", { class: "card" }, GOT.slice().reverse().map(g => { const f = ((FACTS[g.k] || []).find(x => x.t === g.t)) || g; return h("div", { class: "fact" }, h("div", { class: "row sm" }, h("span", { class: "mu grow" }, (g.k === "past" ? "History" : "Now") + " · " + g.d), sb(enOf(f)), chipT(g.team)), h("div", { class: "fen" }, enOf(f)), f.en ? h("details", {}, h("summary", { class: "mu sm" }, "Magyarul"), h("div", { class: "mu sm" }, f.t)) : null); }))
-        : h("div", { class: "mu sm" }, "Minden 10 perc gyakorlás után két foci-tényt kapsz, ha aznap már megvan a 25 szó. Itt gyűlnek."));
+        : h("div", { class: "mu sm" }, "Minden 10 perc gyakorlás után egy foci-tényt kapsz, ha aznap már megvan a 25 szó. Itt gyűlnek."));
     return;
   }
   if (S.view === "home" || !S.s) {
