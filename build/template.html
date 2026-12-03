@@ -262,7 +262,8 @@ function seenAll(kind) { const list = (FACTS[kind] || []).filter(f => f && f.t),
 function pickFact(kind) {
   const list = (FACTS[kind] || []).filter(f => f && f.t); if (!list.length) return null;
   const k = kind === "past" ? "p" : "n", tk = kind === "past" ? "tp" : "tn";
-  let seen = new Set(FS[k] || []); if (list.every(f => seen.has(f.t))) seen = new Set();
+  // a fact is never shown twice: when all are seen, he waits for the next batch
+  const seen = new Set(FS[k] || []); if (list.every(f => seen.has(f.t))) return null;
   const fresh = list.filter(f => !seen.has(f.t));
   let f = null;
   for (let i = 0; i < ORDER.length && !f; i++) { const team = ORDER[((FS[tk] || 0) + i) % ORDER.length]; f = fresh.find(x => x.team === team) || null; if (f) FS[tk] = ((FS[tk] || 0) + i + 1) % ORDER.length; }
@@ -273,7 +274,7 @@ function pickFact(kind) {
 }
 function reward(block, first) {
   // one fact per 10 minutes, current news and history taking turns, so the fact bank lasts longer
-  const one = block ? (block % 2 === 0 && !seenAll("now") ? pickFact("now") : pickFact("past")) : null, isNow = !!one && (FACTS.now || []).includes(one);
+  const one = block ? (block % 2 === 0 && !seenAll("now") ? pickFact("now") : (pickFact("past") || pickFact("now"))) : null, isNow = !!one && (FACTS.now || []).includes(one);
   const r = { block, first, past: isNow ? null : one, now: isNow ? one : null, badge: null };
   if (first) { r.streak = streak(); if (r.streak > 0 && r.streak % 10 === 0) { r.badge = r.streak; BD.push({ n: r.streak, d: today() }); save("szf-badges", BD); } }
   return r;
@@ -299,7 +300,7 @@ function rewardModal() {
       r.first ? h("div", { class: "sm", style: "font-weight:700;color:var(--g)" }, `🔥 Today counts: ${r.streak}-day streak · +20 points`) : null,
       r.block ? h("div", { class: "mu sm" }, "Your reward: a football fact. Tap 🔊 to listen.") : h("div", { class: "mu sm" }, "10 minutes and 25 words today. Well done!")),
     factCard("From the history books", r.past, "p", r.hu), factCard(r.now && !(FACTS.now || []).includes(r.now) ? "From the history books" : "Happening now", r.now, "n", r.hu),
-    r.block && !r.past && !r.now ? h("div", { class: "mu sm" }, "Football facts are coming in the next file.") : null,
+    r.block && !r.past && !r.now ? h("div", { class: "mu sm" }, "You have read every football fact! New ones are coming soon.") : null,
     h("button", { class: "btn p", onclick: () => { S.reward = null; R(); } }, "Great, let's go on!")));
 }
 function streakCard() {
